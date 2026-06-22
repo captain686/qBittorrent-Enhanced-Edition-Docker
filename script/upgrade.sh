@@ -1,28 +1,23 @@
-#! /bin/bash
+#!/bin/sh
+set -eu
 
+target_dir="${1:-/qbittorrent}"
+release="${2:-latest}"
+asset_name="qbittorrent-enhanced-nox_x86_64-linux-musl_static.zip"
 
-last_version=$(wget -qO- -t1 -T2 "https://api.github.com/repos/c0re100/qBittorrent-Enhanced-Edition/releases/latest" | grep "tag_name" | head -n 1 | awk -F ":" '{print $2}' | sed 's/\"//g;s/,//g;s/ //g')
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
 
-upgrade(){
-#    last_version=$(wget -qO- -t1 -T2 "https://api.github.com/repos/c0re100/qBittorrent-Enhanced-Edition/releases/latest" | grep "tag_name" | head -n 1 | awk -F ":" '{print $2}' | sed 's/\"//g;s/,//g;s/ //g')
+case "$release" in
+    latest)
+        download_url="https://github.com/c0re100/qBittorrent-Enhanced-Edition/releases/latest/download/${asset_name}"
+        ;;
+    *)
+        download_url="https://github.com/c0re100/qBittorrent-Enhanced-Edition/releases/download/${release}/${asset_name}"
+        ;;
+esac
 
-    wget "https://github.com/c0re100/qBittorrent-Enhanced-Edition/releases/download/$1/qbittorrent-enhanced-nox_x86_64-linux-musl_static.zip"
-
-    unzip -o qbittorrent-enhanced-nox_x86_64-linux-musl_static.zip -d /qbittorrent
-
-    rm -rf qbittorrent-enhanced-nox_x86_64-linux-musl_static.zip
-}
-
-upgrade $last_version
-
-# if [ -f "/qbittorrent/qbittorrent-nox" ];then
-#    version=$(qbittorrent-nox -v | awk '{print $2}')
-#    if [ $version -ne $last_version ];then
-#        upgrade $last_version
-#    fi
-#else
-#    echo 'Install qBittorrent ... '
-#    upgrade $last_version
-#fi
-
-chmod 777 /qbittorrent/qbittorrent-nox
+mkdir -p "$target_dir"
+curl -fsSL "$download_url" -o "$tmp_dir/$asset_name"
+unzip -o "$tmp_dir/$asset_name" -d "$target_dir" >/dev/null
+chmod +x "$target_dir/qbittorrent-nox"

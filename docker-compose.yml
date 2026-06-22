@@ -1,12 +1,22 @@
-version: '3.5'
-
 services:
-  qbittorrrent:
-    container_name: qBittorrrent
-    image: captain686/qbittorrent
+  qbittorrent:
+    container_name: qBittorrent
+    image: ghcr.io/captain686/qbittorrent:latest
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - UMASK=000
     volumes:
-      - $PWD/root:/root
+      - $PWD/root:/home/qbittorrent
       - $PWD/downloads:/opt/download
-    tty: true
+    ports:
+      - 8080:8080
+      - 55320:55320/tcp
+      - 55320:55320/udp
     restart: always
-    network_mode: host
+    networks:
+      - qbittorrent
+
+networks:
+  qbittorrent:
+    driver: bridge

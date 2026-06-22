@@ -1,0 +1,8 @@
+.git
+.github
+*.md
+check.sh
+docker-compose.yml
+qbittorrent-nox_version
+root
+downloads

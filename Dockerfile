@@ -1,25 +1,53 @@
-FROM ubuntu
+FROM alpine:3.22 AS downloader
 
-RUN apt update &&\
-    apt upgrade -y &&\
-    apt install -y wget unzip
-
+ARG QBITTORRENT_RELEASE=latest
 ENV QBITTORRENT_HOME=/qbittorrent
 
-ENV PATH=$QBITTORRENT_HOME:$PATH
+RUN apk add --no-cache ca-certificates curl unzip
 
-ADD script/upgrade.sh /
+WORKDIR /tmp
+
+COPY script/upgrade.sh /usr/local/bin/upgrade.sh
+
+RUN chmod +x /usr/local/bin/upgrade.sh \
+    && mkdir -p "${QBITTORRENT_HOME}" \
+    && /usr/local/bin/upgrade.sh "${QBITTORRENT_HOME}" "${QBITTORRENT_RELEASE}"
+
+FROM alpine:3.22 AS runtime-tools
+
+RUN apk add --no-cache ca-certificates su-exec
+
+FROM busybox:1.37.0-musl
+
+ENV QBITTORRENT_HOME=/qbittorrent \
+    QBITTORRENT_CONFIG_DIR=/home/qbittorrent \
+    QBITTORRENT_DOWNLOAD_DIR=/opt/download \
+    QBITTORRENT_HEALTHCHECK_URL=http://127.0.0.1:8080 \
+    PUID=0 \
+    PGID=0 \
+    UMASK=000 \
+    HOME=/home/qbittorrent \
+    PATH="/qbittorrent:${PATH}" \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+
+COPY --from=downloader /qbittorrent /qbittorrent
+COPY --from=runtime-tools /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=runtime-tools /lib/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
+COPY --from=runtime-tools /sbin/su-exec /sbin/su-exec
+COPY script/start.sh /usr/local/bin/start.sh
 
 WORKDIR /root
 
-RUN mkdir -p /opt/download &&\
-    mkdir -p /qbittorrent &&\
-    chmod 777 -R /opt/download/ &&\
-    chmod 777 /upgrade.sh &&\
-    echo umask 000 >> /etc/profile
+RUN mkdir -p /opt/download /qbittorrent /root /etc/ssl/certs /home/qbittorrent /usr/local/share/qbittorrent \
+    && printf 'qbittorrent:x:1000:1000:qBittorrent:/home/qbittorrent:/sbin/nologin\n' >> /etc/passwd \
+    && printf 'qbittorrent:x:1000:\n' >> /etc/group \
+    && chmod +x /qbittorrent/qbittorrent-nox /usr/local/bin/start.sh /sbin/su-exec
 
-RUN /upgrade.sh
+COPY qBittorrent.conf /usr/local/share/qbittorrent/qBittorrent.conf
 
-RUN rm -rf /upgrade.sh
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD wget -q -T 3 -O /dev/null "${QBITTORRENT_HEALTHCHECK_URL}" || exit 1
+
+ENTRYPOINT ["/usr/local/bin/start.sh"]
 
 CMD ["qbittorrent-nox", "--confirm-legal-notice"]
