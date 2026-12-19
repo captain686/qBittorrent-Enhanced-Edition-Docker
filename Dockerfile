@@ -1,5 +1,6 @@
-FROM alpine:3.22 AS downloader
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS downloader
 
+ARG TARGETARCH
 ARG QBITTORRENT_RELEASE=latest
 ENV QBITTORRENT_HOME=/qbittorrent
 
@@ -11,13 +12,18 @@ COPY script/upgrade.sh /usr/local/bin/upgrade.sh
 
 RUN chmod +x /usr/local/bin/upgrade.sh \
     && mkdir -p "${QBITTORRENT_HOME}" \
-    && /usr/local/bin/upgrade.sh "${QBITTORRENT_HOME}" "${QBITTORRENT_RELEASE}"
+    && /usr/local/bin/upgrade.sh "${QBITTORRENT_HOME}" "${QBITTORRENT_RELEASE}" "${TARGETARCH}"
 
-FROM alpine:3.22 AS runtime-tools
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS runtime-tools
 
-RUN apk add --no-cache ca-certificates su-exec
+RUN apk add --no-cache ca-certificates su-exec tzdata
 
-FROM busybox:1.37.0-musl
+FROM busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+
+LABEL org.opencontainers.image.title="qBittorrent Enhanced Edition" \
+      org.opencontainers.image.description="Minimal Docker image for qBittorrent Enhanced Edition (qbittorrent-nox)" \
+      org.opencontainers.image.source="https://github.com/captain686/qBittorrent-Enhanced-Edition-Docker" \
+      org.opencontainers.image.url="https://github.com/c0re100/qBittorrent-Enhanced-Edition"
 
 ENV QBITTORRENT_HOME=/qbittorrent \
     QBITTORRENT_CONFIG_DIR=/home/qbittorrent \
@@ -26,14 +32,16 @@ ENV QBITTORRENT_HOME=/qbittorrent \
     PUID=0 \
     PGID=0 \
     UMASK=000 \
+    TZ=UTC \
     HOME=/home/qbittorrent \
     PATH="/qbittorrent:${PATH}" \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 COPY --from=downloader /qbittorrent /qbittorrent
 COPY --from=runtime-tools /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=runtime-tools /lib/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
+COPY --from=runtime-tools /lib/ld-musl-*.so.1 /lib/
 COPY --from=runtime-tools /sbin/su-exec /sbin/su-exec
+COPY --from=runtime-tools /usr/share/zoneinfo /usr/share/zoneinfo
 COPY script/start.sh /usr/local/bin/start.sh
 
 WORKDIR /root

@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ShellCheck
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          shellcheck check.sh script/start.sh script/upgrade.sh
+
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read pinned version
+        id: version
+        run: echo "value=$(tr -d '[:space:]' < qbittorrent-nox_version)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: qbittorrent-ee:ci
+          build-args: |
+            QBITTORRENT_RELEASE=${{ steps.version.outputs.value }}
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          docker run --rm qbittorrent-ee:ci qbittorrent-nox -v
+          docker run --rm -e PUID="$(id -u)" -e PGID="$(id -g)" qbittorrent-ee:ci qbittorrent-nox -v
+
+      - name: Runtime health test
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f qbt-ci >/dev/null 2>&1 || true
+            rm -rf ci
+          }
+          trap cleanup EXIT
+          rm -rf ci
+          mkdir -p ci/root ci/downloads
+          docker run -d --name qbt-ci \
+            -e PUID="$(id -u)" -e PGID="$(id -g)" -e UMASK=000 \
+            -v "$PWD/ci/root:/home/qbittorrent" \
+            -v "$PWD/ci/downloads:/opt/download" \
+            -p 18080:8080 \
+            qbittorrent-ee:ci >/dev/null
+          status=unknown
+          for _ in $(seq 1 60); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' qbt-ci 2>/dev/null || echo unknown)"
+            [ "$status" = "healthy" ] && break
+            sleep 2
+          done
+          if [ "$status" != "healthy" ]; then
+            docker logs qbt-ci || true
+            exit 1
+          fi
+          [ -f ci/root/.config/qBittorrent/qBittorrent.conf ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)" = "401" ]
+          echo "runtime health test passed"

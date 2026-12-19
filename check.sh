@@ -1,29 +1,64 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# 获取最新版本信息
-release_json=$(wget -qO- "https://api.github.com/repos/c0re100/qBittorrent-Enhanced-Edition/releases/latest" 2>/dev/null)
+REPO="c0re100/qBittorrent-Enhanced-Edition"
+API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+VERSION_FILE="qbittorrent-nox_version"
+ASSETS=(
+    "qbittorrent-enhanced-nox_x86_64-linux-musl_static.zip"
+    "qbittorrent-enhanced-nox_aarch64-linux-musl_static.zip"
+)
 
-# 提取版本号和下载地址
-latest_tag=$(echo "$release_json" | grep '"tag_name":' | cut -d '"' -f4)
-download_url=$(echo "$release_json" | grep 'qbittorrent-enhanced-nox_x86_64-linux-musl_static.zip' -A1 | grep browser_download_url | cut -d '"' -f4)
+die() {
+    echo "check.sh: $*" >&2
+    exit 1
+}
 
-# 检查下载链接是否有效
-http_code=$(curl -sIL -w "%{http_code}" "${download_url}" -o /dev/null)
+command -v curl >/dev/null 2>&1 || die "curl is required"
+command -v jq >/dev/null 2>&1 || die "jq is required"
 
-# 读取当前已下载版本
-current_version=""
-if [ -f "qbittorrent-nox_version" ]; then
-    current_version=$(cat qbittorrent-nox_version)
+curl_args=(
+    -fsSL
+    --retry 3
+    --retry-delay 2
+    --retry-all-errors
+    --connect-timeout 15
+    --max-time 60
+    -H "Accept: application/vnd.github+json"
+    -H "X-GitHub-Api-Version: 2022-11-28"
+)
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+    curl_args+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
 fi
 
-# 如果链接有效，且版本不同，则更新版本号并返回 true
-if [ "${http_code}" = "200" ]; then
-    if [ "${current_version}" != "${latest_tag}" ]; then
-        echo "${latest_tag}" > qbittorrent-nox_version
-        echo 'true'
-    else
-        echo 'false'
-    fi
-else
+release_json="$(curl "${curl_args[@]}" "$API_URL")" \
+    || die "failed to fetch latest release from ${API_URL}"
+
+latest_tag="$(printf '%s' "$release_json" | jq -r '.tag_name // empty')"
+[ -n "$latest_tag" ] || die "latest release is missing tag_name"
+[[ "$latest_tag" =~ ^[A-Za-z0-9._-]+$ ]] || die "unexpected tag name: ${latest_tag}"
+
+for asset in "${ASSETS[@]}"; do
+    download_url="$(printf '%s' "$release_json" \
+        | jq -r --arg name "$asset" \
+            '[.assets[]? | select(.name == $name) | .browser_download_url][0] // empty')"
+    [ -n "$download_url" ] || die "release ${latest_tag} is missing asset ${asset}"
+
+    http_code="$(curl -sIL --retry 3 --retry-delay 2 --retry-all-errors \
+        --connect-timeout 15 --max-time 60 \
+        -o /dev/null -w '%{http_code}' "$download_url" || true)"
+    [ "$http_code" = "200" ] \
+        || die "asset ${asset} is not downloadable (HTTP ${http_code:-unknown})"
+done
+
+current_version=""
+if [ -f "$VERSION_FILE" ]; then
+    current_version="$(tr -d '[:space:]' < "$VERSION_FILE")"
+fi
+
+if [ "$current_version" = "$latest_tag" ]; then
     echo 'false'
+else
+    printf '%s\n' "$latest_tag" > "$VERSION_FILE"
+    echo 'true'
 fi

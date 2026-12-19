@@ -1,8 +1,12 @@
 .git
 .github
 *.md
+.env
+.env.*
 check.sh
 docker-compose.yml
 qbittorrent-nox_version
 root
 downloads
+run
+ci
