@@ -67,4 +67,10 @@ if [ "$download_owner" != "$puid:$pgid" ]; then
     chown -R "$puid:$pgid" "$download_dir" 2>/dev/null || true
 fi
 
-exec /sbin/su-exec "$puid:$pgid" "$@"
+# su-exec may reset HOME to "/" when the target UID has no /etc/passwd entry
+# (for example an arbitrary PUID on a CI runner), so restore the environment
+# after dropping privileges.
+# shellcheck disable=SC2016 # variables are expanded by the child shell
+exec /sbin/su-exec "$puid:$pgid" /bin/sh -c \
+    'export HOME="$1" XDG_CONFIG_HOME="$2" XDG_CACHE_HOME="$3"; shift 3; exec "$@"' \
+    sh "$config_dir" "$xdg_config_dir" "$cache_dir" "$@"
